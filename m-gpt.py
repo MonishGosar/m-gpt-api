@@ -10,9 +10,22 @@ import google.generativeai as genai
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from fastapi import Request
+import logging
+from dotenv import load_dotenv
 
-# Configure Gemini API
-genai.configure(api_key='AIzaSyB8plvqacKyl3F6HtsKHH34SlVr9diohpE')
+# Load environment variables from .env file
+load_dotenv()
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Configure Gemini API - Use environment variable for API key
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
+if not GEMINI_API_KEY:
+    raise ValueError("GEMINI_API_KEY environment variable is not set")
+
+genai.configure(api_key=GEMINI_API_KEY)
 
 def load_and_split_documents():
     """Load about_me.txt and split into chunks."""
@@ -65,9 +78,9 @@ embeddings = generate_embeddings(chunks, model)
 index = create_or_load_faiss_index(embeddings)
 
 # FastAPI app
-app = FastAPI()
+app = FastAPI(title="MonuGPT API", version="1.0.0")
 
-# Add CORS middleware
+# Add CORS middleware with more specific configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # In production, replace with specific origins
@@ -113,18 +126,18 @@ def generate_response(query, context):
 # For backward compatibility
 @app.post("/chat")
 async def chat_post(request: Request):
-    data = await request.json()
-    user_query = data.get("message", "").strip()
+    try:
+        data = await request.json()
+        user_query = data.get("message", "").strip()
 
-    if not user_query:
-        raise HTTPException(status_code=400, detail="Query cannot be empty")
+        if not user_query:
+            raise HTTPException(status_code=400, detail="Query cannot be empty")
 
-    query_embedding = model.encode([user_query])
-    D, I = index.search(query_embedding, 3)
-    context = "\n".join([chunks[i] for i in I[0]])
-    response = generate_response(user_query, context)
-    return {"response": response}
-
-# Main entry point to run the server
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=2000)
+        query_embedding = model.encode([user_query])
+        D, I = index.search(query_embedding, 3)
+        context = "\n".join([chunks[i] for i in I[0]])
+        response = generate_response(user_query, context)
+        return {"response": response}
+    except Exception as e:
+        logger.error(f"Error processing request: {str(e)}")
+        raise HTTPException(status_code=500, detail="Internal server error")
